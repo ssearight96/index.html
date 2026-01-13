@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Linear Day Clock (6AM–12AM)</title>
+  <style>
+    :root{
+      --bg:#05070f;
+      --text:#eef4ff;
+      --muted:rgba(238,244,255,.72);
+
+      --track:rgba(10,16,34,.75);
+      --marker:#ff2b2b;
+
+      /* Bar color is user-selectable */
+      --barColor:#0a1e44;
+
+      /* Tick colors (CHANGED by TICKS selector) */
+      --tick:rgba(255,255,255,.35);
+      --tick-strong:rgba(255,255,255,.75);
+
+      --card:rgba(0,0,0,.18);
+      --line:rgba(238,244,255,.35);
+
+      /* computed in JS from bar height */
+      --endcap:44px;
+
+      --labelGap:10px;
+      --gradOpacity: 0; /* controlled by Gradient toggle */
+    }
+
+    [data-theme="light"]{
+      --bg:#f6f7fb;
+      --text:#0b1224;
+      --muted:rgba(11,18,36,.65);
+
+      --track:rgba(240,242,248,.95);
+      --marker:#d10000;
+
+      --card:rgba(255,255,255,.72);
+      --line:rgba(11,18,36,.25);
+    }
+
+    /* TICKS selector: force very obvious contrast */
+    [data-ticks="light"]{
+      --tick:rgba(255,255,255,.35);
+      --tick-strong:rgba(255,255,255,.75);
+    }
+    [data-ticks="dark"]{
+      --tick:rgba(0,0,0,.35);
+      --tick-strong:rgba(0,0,0,.72);
+    }
+
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--text);}
+    body{
+      font-family: system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+      overflow:hidden;
+    }
+
+    .wrap{
+      height:100%;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      gap:14px;
+      padding:18px 18px calc(18px + env(safe-area-inset-bottom));
+      box-sizing:border-box;
+    }
+
+    .top{
+      display:flex;
+      align-items:baseline;
+      justify-content:space-between;
+      gap:12px;
+    }
+    .time{
+      font-size: clamp(22px, 4vw, 34px);
+      font-weight: 900;
+      letter-spacing:.01em;
+      white-space:nowrap;
+    }
+    .date{
+      font-size: clamp(14px, 2.4vw, 18px);
+      color: var(--muted);
+      white-space:nowrap;
+      text-align:right;
+    }
+
+    /* controls */
+    .togglePanel{
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      display:flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 12px;
+      border-radius: 14px;
+      background: var(--card);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      user-select:none;
+      z-index: 10;
+      min-width: 170px;
+    }
+    .toggleRow{
+      display:flex;
+      align-items:center;
+      justify-content: space-between;
+      gap:12px;
+    }
+    .toggleLabel{
+      font-weight: 900;
+      font-size: 12px;
+      letter-spacing: .12em;
+      color: var(--muted);
+    }
+    .switch{
+      width: 46px;
+      height: 28px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.15);
+      border: 1px solid rgba(255,255,255,.12);
+      position: relative;
+      cursor: pointer;
+      flex: 0 0 auto;
+    }
+    [data-theme="light"] .switch{
+      background: rgba(0,0,0,.08);
+      border-color: rgba(0,0,0,.10);
+    }
+    .knob{
+      position:absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--text);
+      transition: transform .18s ease;
+    }
+    .switch.on .knob{ transform: translateX(18px); }
+
+    /* palette */
+    .paletteRow{
+      display:flex;
+      align-items:flex-start;
+      justify-content:space-between;
+      gap:12px;
+    }
+    .palette{
+      display:flex;
+      gap:8px;
+      flex-wrap:wrap;
+      justify-content:flex-end;
+      max-width:92px;
+    }
+    .swatch{
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.18);
+      background: transparent;
+      cursor: pointer;
+      padding: 0;
+    }
+    [data-theme="light"] .swatch{ border-color: rgba(0,0,0,.18); }
+    .swatch.active{
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+    [data-theme="light"] .swatch.active{ outline-color: rgba(11,18,36,.85); }
+
+    /* tick swatches */
+    .tickSwatch[data-ticks="light"]{ background:#ffffff; }
+    .tickSwatch[data-ticks="dark"]{ background:#111827; }
+
+    /* bands (split underlines) */
+    .bands{
+      display:grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 0;
+      align-items:end;
+      margin-bottom: 2px;
+    }
+    .band{
+      text-align:center;
+      font-weight: 900;
+      letter-spacing:.14em;
+      font-size: clamp(12px, 2.1vw, 16px);
+      color: rgba(238,244,255,.82);
+    }
+    [data-theme="light"] .band{ color: rgba(11,18,36,.78); }
+
+    .bandLine{
+      height:2px;
+      background: var(--line);
+      border-radius: 99px;
+      margin: 6px 18% 0; /* separate segments */
+    }
+
+    /* bar */
+    .bar{
+      position:relative;
+      width:100%;
+      height: clamp(54px, 11vw, 86px);
+      border-radius: 999px;
+      background: var(--track);
+      overflow:hidden;
+      box-shadow: 0 14px 34px rgba(0,0,0,.25) inset;
+    }
+    .barBase{
+      position:absolute; inset:0;
+      background: var(--barColor);
+    }
+
+    /* Gradient layer — opacity controlled by --gradOpacity */
+    .gradientAllDay{
+      position:absolute; inset:0;
+      background: linear-gradient(90deg,
+        #19c37d 0%,
+        #7bdc5a 22%,
+        #f2d74e 45%,
+        #ff9f43 68%,
+        #ff4d4d 100%
+      );
+      opacity: var(--gradOpacity);
+      transition: opacity .18s ease;
+      pointer-events:none;
+    }
+
+    /* marker: inverted triangle */
+    .markerTri{
+      position:absolute;
+      top: 50%;
+      width:0; height:0;
+      border-left: 10px solid transparent;
+      border-right: 10px solid transparent;
+      border-top: 18px solid var(--marker);
+      transform: translate(-50%, -55%);
+      pointer-events:none;
+      z-index: 6;
+      filter: drop-shadow(0 8px 12px rgba(0,0,0,.25));
+    }
+
+    /* unified scale */
+    .scaleWrap{
+      position: relative;
+      width: 100%;
+      height: calc(54px + var(--labelGap));
+      padding-top: var(--labelGap);
+      padding-left: var(--endcap);
+      padding-right: var(--endcap);
+      box-sizing: border-box;
+      margin-top: 0;
+    }
+
+    .ticks{
+      position:absolute;
+      left: var(--endcap);
+      right: var(--endcap);
+      top: calc(-1 * clamp(54px, 11vw, 86px));
+      height: clamp(54px, 11vw, 86px);
+      pointer-events:none;
+      z-index: 4;
+    }
+
+    .tick{
+      position:absolute;
+      bottom: 18%;
+      width: 2px;
+      border-radius: 2px;
+      transform: translateX(-50%);
+      background: var(--tick);
+      height: 28%;
+      opacity: .95;
+    }
+    .tick.hour{
+      height: 62%;
+      background: var(--tick-strong);
+      opacity: 1;
+    }
+    .tick.half{
+      height: 44%;
+      opacity: .98;
+    }
+    .tick.quarter{
+      height: 28%;
+      opacity: .90;
+    }
+
+    .numbers{
+      position:absolute;
+      left: var(--endcap);
+      right: var(--endcap);
+      top: var(--labelGap);
+      height: 54px;
+      pointer-events:none;
+    }
+
+    .num{
+      position:absolute;
+      top: 0;
+      transform: translateX(-50%);
+      font-weight: 900;
+      font-size: clamp(14px, 2.6vw, 22px);
+      color: rgba(238,244,255,.92);
+      text-shadow: 0 2px 10px rgba(0,0,0,.30);
+      white-space: nowrap;
+      user-select:none;
+      line-height: 1.1;
+    }
+    [data-theme="light"] .num{
+      color: rgba(11,18,36,.92);
+      text-shadow: none;
+    }
+
+    .num.big12{
+      font-size: clamp(18px, 3.2vw, 26px);
+    }
+
+    .scaleFade{
+      position:absolute;
+      left: 0; right: 0;
+      top: var(--labelGap);
+      height: 54px;
+      pointer-events:none;
+      background: linear-gradient(90deg, var(--bg), rgba(0,0,0,0) 10%, rgba(0,0,0,0) 90%, var(--bg));
+      opacity: .55;
+    }
+    [data-theme="light"] .scaleFade{
+      background: linear-gradient(90deg, var(--bg), rgba(255,255,255,0) 10%, rgba(255,255,255,0) 90%, var(--bg));
+      opacity: .9;
+    }
+  </style>
+</head>
+
+<!-- FIX #1: removed data-ticks from body -->
+<body data-theme="dark">
+  <div class="togglePanel">
+    <div class="toggleRow">
+      <div class="toggleLabel">THEME</div>
+      <div class="switch" id="switchTheme" role="button" aria-label="Toggle theme"><div class="knob"></div></div>
+    </div>
+
+    <div class="toggleRow">
+      <div class="toggleLabel">GRADIENT</div>
+      <div class="switch" id="switchGradient" role="button" aria-label="Toggle gradient"><div class="knob"></div></div>
+    </div>
+
+    <!-- TICKS: selector (light/dark) instead of a switch -->
+    <div class="paletteRow">
+      <div class="toggleLabel" style="margin-top:6px;">TICKS</div>
+      <div class="palette" id="tickPalette">
+        <button class="swatch tickSwatch active" data-ticks="light" title="Light ticks"></button>
+        <button class="swatch tickSwatch" data-ticks="dark" title="Dark ticks"></button>
+      </div>
+    </div>
+
+    <div class="paletteRow">
+      <div class="toggleLabel" style="margin-top:6px;">BAR</div>
+      <div class="palette" id="barPalette">
+        <button class="swatch active" data-bar="midnight" title="Midnight"></button>
+        <button class="swatch" data-bar="charcoal" title="Charcoal"></button>
+        <button class="swatch" data-bar="light" title="Light"></button>
+        <button class="swatch" data-bar="white" title="White"></button>
+        <button class="swatch" data-bar="wood" title="Wood"></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="top">
+      <div class="time" id="timeText">--:-- --</div>
+      <div class="date" id="dateText">---</div>
+    </div>
+
+    <div class="bands">
+      <div class="band">MORNING<div class="bandLine"></div></div>
+      <div class="band">AFTERNOON<div class="bandLine"></div></div>
+      <div class="band">EVENING<div class="bandLine"></div></div>
+    </div>
+
+    <div class="bar" id="bar">
+      <div class="barBase"></div>
+      <div class="gradientAllDay"></div>
+      <div class="markerTri" id="markerTri" style="left:0px"></div>
+    </div>
+
+    <div class="scaleWrap" aria-hidden="true">
+      <div class="ticks" id="ticks"></div>
+      <div class="numbers" id="numbers"></div>
+      <div class="scaleFade"></div>
+    </div>
+  </div>
+
+  <script>
+    const root = document.documentElement;
+
+    // switches
+    const swTheme = document.getElementById('switchTheme');
+    const swGrad  = document.getElementById('switchGradient');
+
+    function setGradOpacity(on){
+      root.style.setProperty('--gradOpacity', on ? '1' : '0');
+    }
+
+    function applyTheme(theme){
+      root.setAttribute('data-theme', theme);
+      swTheme.classList.toggle('on', theme === 'light');
+      try { localStorage.setItem('linearClockTheme', theme); } catch {}
+    }
+
+    function applyGradient(on){
+      swGrad.classList.toggle('on', !!on);
+      setGradOpacity(!!on);
+      try { localStorage.setItem('linearClockGradient', on ? 'on' : 'off'); } catch {}
+    }
+
+    // TICKS selector
+    const tickPalette = document.getElementById('tickPalette');
+    function applyTicks(mode){
+      root.setAttribute('data-ticks', mode);
+      document.body.setAttribute('data-ticks', mode); // FIX #2: keep body in sync too
+      try { localStorage.setItem('linearClockTicks', mode); } catch {}
+
+      document.querySelectorAll('.tickSwatch').forEach(b=>{
+        b.classList.toggle('active', b.dataset.ticks === mode);
+      });
+    }
+
+    tickPalette.addEventListener('click', (e) => {
+      const btn = e.target.closest('.tickSwatch');
+      if (!btn) return;
+      applyTicks(btn.dataset.ticks);
+    });
+
+    // init stored settings
+    const savedTheme = (() => { try { return localStorage.getItem('linearClockTheme'); } catch { return null; } })();
+    applyTheme(savedTheme === 'light' ? 'light' : 'dark');
+
+    const savedGrad = (() => { try { return localStorage.getItem('linearClockGradient'); } catch { return null; } })();
+    applyGradient(savedGrad === 'on');
+
+    const savedTicks = (() => { try { return localStorage.getItem('linearClockTicks'); } catch { return null; } })();
+    applyTicks(savedTicks === 'dark' ? 'dark' : 'light');
+
+    swTheme.addEventListener('click', () => {
+      const cur = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      applyTheme(cur === 'light' ? 'dark' : 'light');
+    });
+
+    swGrad.addEventListener('click', () => {
+      const isOn = (getComputedStyle(root).getPropertyValue('--gradOpacity').trim() === '1');
+      applyGradient(!isOn);
+    });
+
+    // bar palette
+    const BAR_PRESETS = {
+      midnight: '#0a1e44',
+      charcoal: '#0c0f18',
+      light:    '#e9ecf4',
+      white:    '#ffffff',
+      wood:     '#7a4a2f'
+    };
+
+    const palette = document.getElementById('barPalette');
+    document.querySelectorAll('#barPalette .swatch').forEach(b=>{
+      const key = b.dataset.bar;
+      b.style.background = BAR_PRESETS[key] || '#0a1e44';
+    });
+
+    function applyBar(key){
+      const color = BAR_PRESETS[key] || BAR_PRESETS.midnight;
+      root.style.setProperty('--barColor', color);
+      try { localStorage.setItem('linearClockBar', key); } catch {}
+
+      document.querySelectorAll('#barPalette .swatch').forEach(b=>{
+        b.classList.toggle('active', b.dataset.bar === key);
+      });
+    }
+
+    const savedBar = (() => { try { return localStorage.getItem('linearClockBar'); } catch { return null; } })();
+    applyBar(savedBar && BAR_PRESETS[savedBar] ? savedBar : 'midnight');
+
+    palette.addEventListener('click', (e) => {
+      const btn = e.target.closest('#barPalette .swatch');
+      if (!btn) return;
+      applyBar(btn.dataset.bar);
+    });
+
+    // time + marker mapping
+    const timeText = document.getElementById('timeText');
+    const dateText = document.getElementById('dateText');
+    const markerTri = document.getElementById('markerTri');
+    const bar = document.getElementById('bar');
+    const ticksEl = document.getElementById('ticks');
+    const numbersEl = document.getElementById('numbers');
+
+    function fmt12h(d){
+      let h = d.getHours();
+      const m = String(d.getMinutes()).padStart(2,'0');
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12; if (h === 0) h = 12;
+      return `${h}:${m} ${ampm}`;
+    }
+
+    function syncEndcap(){
+      const h = bar.getBoundingClientRect().height;
+      const endcap = Math.round(h / 2);
+      root.style.setProperty('--endcap', endcap + 'px');
+    }
+    function getEndcapPx(){
+      const v = getComputedStyle(root).getPropertyValue('--endcap').trim();
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    // Scale is 6:00 -> 24:00 (18 hours)
+    function toPct(hourFloat){
+      return ((hourFloat - 6) / 18) * 100;
+    }
+
+    function buildScale(){
+      ticksEl.innerHTML = '';
+      numbersEl.innerHTML = '';
+
+      // Ticks every 15 min from 6:00 to 24:00
+      for (let t = 6; t <= 24.0001; t += 0.25){
+        const el = document.createElement('div');
+        el.classList.add('tick');
+
+        const frac = +(t - Math.floor(t)).toFixed(2);
+        if (frac === 0) el.classList.add('hour');
+        else if (frac === 0.5) el.classList.add('half');
+        else el.classList.add('quarter');
+
+        el.style.left = toPct(t) + '%';
+        ticksEl.appendChild(el);
+      }
+
+      // Labels like the wooden clock:
+      // 6..11, 12, 1..11, 12(midnight at far right)
+      const labels = [
+        {h:6,  text:'6'},
+        {h:7,  text:'7'},
+        {h:8,  text:'8'},
+        {h:9,  text:'9'},
+        {h:10, text:'10'},
+        {h:11, text:'11'},
+        {h:12, text:'12', big:true},
+        {h:13, text:'1'},
+        {h:14, text:'2'},
+        {h:15, text:'3'},
+        {h:16, text:'4'},
+        {h:17, text:'5'},
+        {h:18, text:'6'},
+        {h:19, text:'7'},
+        {h:20, text:'8'},
+        {h:21, text:'9'},
+        {h:22, text:'10'},
+        {h:23, text:'11'},
+        {h:24, text:'12', big:true},
+      ];
+
+      for (const lab of labels){
+        const n = document.createElement('div');
+        n.className = 'num' + (lab.big ? ' big12' : '');
+        n.style.left = toPct(lab.h) + '%';
+        n.textContent = lab.text;
+        numbersEl.appendChild(n);
+      }
+    }
+
+    function update(){
+      const now = new Date();
+      timeText.textContent = fmt12h(now);
+      dateText.textContent = now.toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric' });
+
+      const seconds =
+        now.getHours()*3600 +
+        now.getMinutes()*60 +
+        now.getSeconds() +
+        now.getMilliseconds()/1000;
+
+      const start = 6*3600;      // 6:00
+      const end   = 24*3600;     // 24:00
+      const span  = end - start; // 18 hours
+
+      // If before 6am, pin marker to left edge
+      const clamped = Math.min(Math.max(seconds, start), end);
+      const pct = (clamped - start) / span;
+
+      // Map marker to the same inner straight section as ticks/labels
+      const barRect = bar.getBoundingClientRect();
+      const endcapPx = getEndcapPx();
+      const innerW = Math.max(1, barRect.width - 2 * endcapPx);
+      const leftPx = endcapPx + pct * innerW;
+
+      markerTri.style.left = leftPx + 'px';
+    }
+
+    // init
+    syncEndcap();
+    buildScale();
+    update();
+    setInterval(update, 1000);
+
+    window.addEventListener('resize', () => {
+      syncEndcap();
+      buildScale();
+      update();
+    });
+  </script>
+
+<div style="color: red">Word to HTML trial - please <a href="https://wordtohtml.net/site/payment">Go PRO</a> to get whole HTML.</div>
+</body>
+</html>
